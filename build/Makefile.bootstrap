@@ -1,0 +1,95 @@
+# build/Makefile.bootstrap — Bootstrap server (통합 템플릿 반영 + 경로보존 OBJS)
+
+CC := gcc
+LD := gcc
+
+ROOT := ..
+ODIR := $(ROOT)/build/bootstrap
+OUTDIR := $(ROOT)/src
+
+ifeq ($(OS),Windows_NT)
+  EXE := bootstrap_server.exe
+  COPY := cp
+  RM := rm -rf
+  LDLIBS_BASE := -lpthread -lm -lws2_32 -lwsock32 -lbcrypt
+else
+  EXE := bootstrap_server
+  COPY := cp
+  RM := rm -rf
+  LDLIBS_BASE := -lpthread -lm -lrt
+endif
+
+BIN := $(OUTDIR)/$(EXE)
+
+.SUFFIXES:
+
+INCS := -I$(ROOT)/include \
+        -I$(ROOT)/coap -I$(ROOT)/coap/er-coap-13 \
+        -I$(ROOT)/core -I$(ROOT)/data \
+        -I$(ROOT)/examples/shared \
+        -I.
+
+DFLAGS := -DLWM2M_LITTLE_ENDIAN \
+          -DLWM2M_COAP_DEFAULT_BLOCK_SIZE=1024 \
+          -DLWM2M_COAP_MAX_MESSAGE_SIZE=1024 \
+          -DLWM2M_COAP_DEFAULT_MAX_RETRANSMIT=4 \
+          -DLWM2M_COAP_DEFAULT_ACK_TIMEOUT=2 \
+          -DLWM2M_COAP_DEFAULT_ACK_RANDOM_FACTOR=1.5f \
+          -DLWM2M_COAP_SEPARATE_TIMEOUT=5 \
+          -DLWM2M_SUPPORT_SENML_JSON \
+          -DLWM2M_WITH_LOGS \
+          -DLWM2M_BOOTSTRAP_SERVER_MODE
+
+EXTRA_LDLIBS ?=
+
+CFLAGS  := -Wall -O2 $(INCS) $(DFLAGS)
+LDFLAGS := $(EXTRA_LDLIBS)
+LDLIBS  := $(LDLIBS_BASE)
+
+COMMON_SRCS := \
+  $(ROOT)/examples/shared/commandline.c \
+  $(ROOT)/examples/shared/platform.c \
+  $(ROOT)/examples/shared/connection.c \
+  $(wildcard $(ROOT)/coap/*.c) \
+  $(wildcard $(ROOT)/coap/er-coap-13/*.c) \
+  $(wildcard $(ROOT)/core/*.c) \
+  $(wildcard $(ROOT)/data/*.c)
+
+SRCS := \
+  $(ROOT)/src/bootstrap_server.c \
+  $(ROOT)/src/bootstrap_info.c \
+  $(COMMON_SRCS)
+
+SRCS_REL := $(patsubst $(ROOT)/%,%,$(SRCS))
+OBJS := $(addprefix $(ODIR)/,$(SRCS_REL:.c=.o))
+
+.PHONY: all clean clean-obj distclean print-%
+
+all: $(BIN)
+
+$(BIN): $(OBJS)
+	@mkdir -p $(OUTDIR)
+	@echo "LD  $@"
+	$(LD) $^ -o $(EXE) $(LDFLAGS) $(LDLIBS)
+	$(COPY) $(EXE) $(BIN)
+
+$(OBJS): $(ODIR)/%.o : $(ROOT)/%.c $(MAKEFILE_LIST)
+	@mkdir -p $(dir $@)
+	@echo "CC  $<"
+	$(CC) $(CFLAGS) -MMD -MP -MF $(@:.o=.d) -c $< -o $@
+
+clean: clean-obj
+
+clean-obj:
+	@echo "CLEAN-OBJ $(ODIR)"
+	$(RM) $(ODIR)
+
+distclean: clean-obj
+	@echo "DISTCLEAN $(BIN)"
+	$(RM) $(BIN) $(EXE)
+
+DEPS := $(OBJS:.o=.d)
+-include $(DEPS)
+
+print-%:
+	@printf '%s = %s\n' "$*" "$($*)"

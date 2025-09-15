@@ -1,0 +1,116 @@
+# build/Makefile.client — LwM2M client (통합 템플릿 반영 + 경로보존 OBJS)
+
+CC := gcc
+LD := gcc
+
+ROOT := ..
+ODIR := $(ROOT)/build/client
+OUTDIR := $(ROOT)/src
+
+# 실행파일 이름(+ OS별 확장자)
+ifeq ($(OS),Windows_NT)
+  EXE := lwm2m_client.exe
+  COPY := cp
+  RM := rm -rf
+  LDLIBS_BASE := -lpthread -lm -lws2_32 -lwsock32 -lbcrypt
+else
+  EXE := lwm2m_client
+  COPY := cp
+  RM := rm -rf
+  LDLIBS_BASE := -lpthread -lm -lrt
+endif
+
+BIN := $(OUTDIR)/$(EXE)
+
+.SUFFIXES:
+
+# ---- Includes
+INCS := -I$(ROOT)/include \
+        -I$(ROOT)/coap -I$(ROOT)/coap/er-coap-13 \
+        -I$(ROOT)/core -I$(ROOT)/data \
+        -I$(ROOT)/examples/shared \
+        -I.
+
+# ---- Macros
+DFLAGS := -DLWM2M_LITTLE_ENDIAN \
+          -DLWM2M_COAP_DEFAULT_BLOCK_SIZE=1024 \
+          -DLWM2M_COAP_MAX_MESSAGE_SIZE=1024 \
+          -DLWM2M_COAP_DEFAULT_MAX_RETRANSMIT=4 \
+          -DLWM2M_COAP_DEFAULT_ACK_TIMEOUT=2 \
+          -DLWM2M_COAP_DEFAULT_ACK_RANDOM_FACTOR=1.5f \
+          -DLWM2M_COAP_SEPARATE_TIMEOUT=5 \
+          -DLWM2M_SUPPORT_SENML_JSON \
+          -DLWM2M_WITH_LOGS \
+          -DLWM2M_CLIENT_MODE \
+          -DLWM2M_BOOTSTRAP
+
+# 회사/외부 라이브러리 주입용 (선택)
+# 사용 예: make -C build -f Makefile.client EXTRA_LDLIBS="-L../../../src -lneo_tls_v2.2.3 -lneo_crypto_s_v1.00"
+EXTRA_LDLIBS ?=
+
+CFLAGS  := -Wall -O2 $(INCS) $(DFLAGS)
+LDFLAGS := $(EXTRA_LDLIBS)
+LDLIBS  := $(LDLIBS_BASE)
+
+# ---- Sources
+COMMON_SRCS := \
+  $(ROOT)/examples/shared/commandline.c \
+  $(ROOT)/examples/shared/platform.c \
+  $(ROOT)/examples/shared/connection.c \
+  $(wildcard $(ROOT)/coap/*.c) \
+  $(wildcard $(ROOT)/coap/er-coap-13/*.c) \
+  $(wildcard $(ROOT)/core/*.c) \
+  $(wildcard $(ROOT)/data/*.c)
+
+# client entry
+LIGHT_SRCS := $(wildcard $(ROOT)/examples/lightclient/*.c)
+
+# src/*.c 중에서 client에 링크할 파일(bootstrap의 main 포함 파일 제외)
+APP_SRCS_ALL     := $(wildcard $(ROOT)/src/*.c)
+APP_SRCS_EXCLUDE := $(ROOT)/src/bootstrap_server.c $(ROOT)/src/bootstrap_info.c
+APP_SRCS         := $(filter-out $(APP_SRCS_EXCLUDE),$(APP_SRCS_ALL))
+
+SRCS := \
+  $(LIGHT_SRCS) \
+  $(COMMON_SRCS) \
+  $(APP_SRCS)
+
+# "../dir/file.c" -> "dir/file.c"
+SRCS_REL := $(patsubst $(ROOT)/%,%,$(SRCS))
+# "dir/file.c" -> "../build/client/dir/file.o" (경로 보존 오브젝트)
+OBJS := $(addprefix $(ODIR)/,$(SRCS_REL:.c=.o))
+
+.PHONY: all clean clean-obj distclean print-%
+
+all: $(BIN)
+
+# 링크 후 OUTDIR로 복사(경로 만든 뒤 덮어쓰기)
+$(BIN): $(OBJS)
+	@mkdir -p $(OUTDIR)
+	@echo "LD  $@"
+	$(LD) $^ -o $(EXE) $(LDFLAGS) $(LDLIBS)
+	$(COPY) $(EXE) $(BIN)
+
+# 유일 컴파일 규칙 + 자동 의존성 + Makefile 변경 추적
+$(OBJS): $(ODIR)/%.o : $(ROOT)/%.c $(MAKEFILE_LIST)
+	@mkdir -p $(dir $@)
+	@echo "CC  $<"
+	$(CC) $(CFLAGS) -MMD -MP -MF $(@:.o=.d) -c $< -o $@
+
+clean: clean-obj
+
+clean-obj:
+	@echo "CLEAN-OBJ $(ODIR)"
+	$(RM) $(ODIR)
+
+distclean: clean-obj
+	@echo "DISTCLEAN $(BIN)"
+	$(RM) $(BIN) $(EXE)
+
+# 자동 의존성 포함 (.d 없으면 무시)
+DEPS := $(OBJS:.o=.d)
+-include $(DEPS)
+
+# 디버그 헬퍼
+print-%:
+	@printf '%s = %s\n' "$*" "$($*)"
